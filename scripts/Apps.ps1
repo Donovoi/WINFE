@@ -9,10 +9,11 @@ function Install-Apps([string]$Arch,[string]$Overlay) {
         if (!$exe -or (Get-PEMachine "$folder\$exe") -ne $Arch) { throw "Expected a native $Arch X-Ways or WinHex executable under $folder." }
         Copy-Contents $folder "$dest\XWays"
         $apps.XWays = "XWays\$exe"
-    } elseif ($Arch -eq 'x86') {
+    } else {
         $zip = Download 'https://www.x-ways.net/winhex.zip' 'winhex.zip' '3A157CD957309FF89087AA8FD0C7B3D16F1B249A0AAA96A4434499722190B707'
         Unzip $zip "$dest\XWays"
         $apps.XWays = 'XWays\winhex.exe'
+        $apps.WinHexUsesWow64 = $Arch -eq 'x64'
     }
     if ($apps.XWays) {
         $viewer = if ($Arch -eq 'x64') { 'x64\viewer' } else { 'viewer' }
@@ -38,6 +39,11 @@ function Install-Apps([string]$Arch,[string]$Overlay) {
         if ($exe.Count -ne 1) { throw 'Unexpected FTK installer layout.' }
         Copy-Contents $exe[0].DirectoryName "$dest\FTK"
         $apps.FTK = 'FTK\FTK Imager.exe'
+    }
+    if ($Arch -eq 'x64') {
+        $sevenZip = Download 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe' '7z2606-x64.exe' '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC'
+        Unzip $sevenZip "$dest\7-Zip"
+        $apps.DiskBrowser = '7-Zip\7zFM.exe'
     }
     $platform = if ($Arch -eq 'x64') { 'win64' } else { 'win32' }
     $hash = if ($Arch -eq 'x64') { '992d19dbd0b8a7cde9167d2f7780b1ef6f92acc8a71acfa736101a21f35181e1' } else { '8a12a33416ecb319ee06569fd7b5319af7362dfb6ef680df74b4a2c49af6515a' }
@@ -65,8 +71,9 @@ function Install-Apps([string]$Arch,[string]$Overlay) {
         Copy-Contents "$job\chrome\chrome-win64" "$dest\Chrome"
         $apps.Chrome = 'Chrome\chrome.exe'
     }
-    foreach ($key in 'FTK','XWays','Media','Chrome','Firefox') {
-        if ($apps[$key] -and (Get-PEMachine "$dest\$($apps[$key])") -ne $Arch) { throw "Wrong $Arch binary for $key." }
+    foreach ($key in 'FTK','XWays','Media','Chrome','Firefox','DiskBrowser') {
+        $expected = if ($key -eq 'XWays' -and $apps.WinHexUsesWow64) { 'x86' } else { $Arch }
+        if ($apps[$key] -and (Get-PEMachine "$dest\$($apps[$key])") -ne $expected) { throw "Expected a $expected executable for $key." }
     }
     return $apps
 }

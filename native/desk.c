@@ -14,8 +14,8 @@
 #define APP BASE L"Apps\\"
 #define CONFIG BASE L"tools.ini"
 #define DONE (WM_APP + 1)
-enum { XWAYS=101, FTK, MEDIA, HASH, DISKS, LOG, NETWORK, FIREFOX, CHROME, SHELL, POWER };
-static HWND mainWindow, statusText, buttons[11];
+enum { XWAYS=101, FTK, MEDIA, HASH, DISKS, LOG, NETWORK, FIREFOX, CHROME, SHELL, POWER, BROWSE };
+static HWND mainWindow, statusText, buttons[BROWSE-XWAYS+1];
 static WCHAR hashPath[32768];
 static BOOL networkStarted, hashing;
 
@@ -125,6 +125,14 @@ static void action(int id) {
     switch (id) {
     case XWAYS: launch(L"XWays",L""); break;
     case FTK: launch(L"FTK",L""); break;
+    case BROWSE: {
+        static const WCHAR viewer[] = L"\"" APP L"VLC\\vlc.exe\" --no-one-instance --no-qt-privacy-ask --no-media-library --image-duration=-1 --";
+        if (RegSetKeyValueW(HKEY_CURRENT_USER,L"Software\\7-Zip\\FM",L"Viewer",REG_SZ,viewer,sizeof(viewer)) != ERROR_SUCCESS) {
+            problem(L"Could not configure VLC for preview."); break;
+        }
+        launch(L"DiskBrowser",L"\\\\.\\");
+        break;
+    }
     case MEDIA:
         if (pick(path,ARRAYSIZE(path)) && SUCCEEDED(StringCchPrintfW(args,ARRAYSIZE(args),L"--no-qt-privacy-ask --no-media-library --image-duration=-1 -- \"%ls\"",path)))
             launch(L"Media",args);
@@ -191,9 +199,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show) {
     if (!mainWindow) return 1;
     WCHAR examiner[64]=L"X-Ways / WinHex";
     GetPrivateProfileStringW(L"labels",L"Examiner",L"X-Ways / WinHex",examiner,ARRAYSIZE(examiner),CONFIG);
-    const WCHAR *labels[]={examiner,L"FTK Imager",L"Open photo or video",L"Hash a file (SHA-256)",L"List disks and volumes",L"Session log",L"Enable wired network",L"Firefox ESR",L"Chrome (experimental)",L"Command prompt",L"Shut down"};
+    const WCHAR *labels[]={examiner,L"FTK Imager",L"Open photo or video",L"Hash a file (SHA-256)",L"List disks and volumes",L"Session log",L"Enable wired network",L"Firefox ESR",L"Chrome (experimental)",L"Command prompt",L"Shut down",L"Browse evidence disk (F3 previews media)"};
     HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
     for (int i=0;i<(int)ARRAYSIZE(labels);i++) {
+        if (XWAYS+i==BROWSE && !GetPrivateProfileIntW(L"available",L"DiskBrowser",0,CONFIG)) continue;
         buttons[i]=CreateWindowW(L"BUTTON",labels[i],WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_PUSHBUTTON,
             18+(i%2)*267,14+(i/2)*45,255,36,mainWindow,(HMENU)(INT_PTR)(XWAYS+i),instance,NULL);
         SendMessageW(buttons[i],WM_SETFONT,(WPARAM)font,TRUE);

@@ -35,38 +35,56 @@ function Get-LocalPeSource([string]$Iso,[string]$Arch) {
     [ordered]@{ Path=$image; Volume=$volume; Index=$pe[0].INDEX; Kind='ISO'; Id=[IO.Path]::GetFileName($file); Flight='local'; Sha256=(Get-FileHash -LiteralPath $file).Hash }
 }
 
-function Add-VideoLibraries($Source,[string]$Arch,[string]$Version,[string]$SystemDir) {
-    $names = @('avifil32.dll','msvfw32.dll')
+function Add-DesktopLibraries($Source,[string]$Arch,[string]$Version,[string]$Overlay,$Apps) {
+    $paths = @()
+    $packages = @()
+    if ($Apps.FTK) {
+        $paths += '/Windows/System32/avifil32.dll','/Windows/System32/msvfw32.dll'
+        $packages += 'Microsoft-Windows-Client-Features-Package'
+    }
+    if ($Apps.WinHexUsesWow64) {
+        $paths += "@$PSScriptRoot\winhex-wow64.txt"
+        $packages += 'Microsoft-Win4-WOW64-Feature','Microsoft-Windows-Client-Desktop-Required-WOW64-Package',
+            'Microsoft-Windows-EditionPack-Professional-Package','Microsoft-Windows-EditionPack-Professional-WOW64-Package'
+    }
+    if (!$paths.Count) { return }
     if ($Source.Kind -eq 'UUP') {
-        $name = 'Microsoft-Windows-Client-Features-Package.esd'
-        $leaf = "$($Source.Id)-$name"
-        $ref = "$cache\$leaf"
-        $receipt = "$ref.sha256"
-        $valid = (Test-Path -LiteralPath $receipt) -and (Test-Path -LiteralPath $ref) -and
-            ((Get-FileHash -LiteralPath $ref).Hash -eq (Get-Content -Raw -LiteralPath $receipt).Trim())
-        if (!$valid) {
-            $reply = (Get-Catalog "https://api.uupdump.net/get.php?id=$($Source.Id)&lang=en-us&edition=professional").response
+        $reply = (Get-Catalog "https://api.uupdump.net/get.php?id=$($Source.Id)&lang=en-us&edition=professional").response
+        $arguments = @('extract',$Source.Path,'3')
+        foreach ($package in $packages) {
+            $name = "$package.esd"
             $entry = $reply.files.$name
             if ($entry.sha256 -notmatch '^[0-9a-f]{64}$' -or ([uri]$entry.url).DnsSafeHost -notmatch '(^|\.)delivery\.mp\.microsoft\.com$' -or ([uri]$entry.url).Scheme -notin 'https','http') {
-                throw 'Matching Windows video components unavailable.'
+                throw "Matching Windows component unavailable for flight $($Source.Flight): $name"
             }
-            $ref = Download $entry.url $leaf $entry.sha256
-            $entry.sha256 | Set-Content -LiteralPath $receipt -Encoding Ascii
+            $ref = Download $entry.url "$($Source.Id)-$name" $entry.sha256
+            $arguments += "--ref=$ref"
         }
-        $arguments = @('extract',$Source.Path,'3',"--ref=$ref")
     } else {
         $install = @('install.wim','install.esd') | ForEach-Object { Join-Path $Source.Volume "sources\$_" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        if (!$install) { throw 'Local source must include install.wim or install.esd for the FTK video libraries.' }
+        if (!$install) { throw 'Local source must include install.wim or install.esd for matching desktop libraries.' }
         $metadata = Get-ImageInfo $install
         $machine = if ($Arch -eq 'x64') { '9' } else { '0' }
         $os = @($metadata.WIM.IMAGE | Where-Object { $_.WINDOWS.ARCH -eq $machine -and $_.WINDOWS.VERSION.BUILD -eq $Version.Split('.')[0] }) | Select-Object -First 1
         if (!$os) { throw "No matching Windows installation image on source ISO for $Version." }
         $arguments = @('extract',$install,$os.INDEX)
     }
-    $arguments += @($names | ForEach-Object { "/Windows/System32/$_" })
-    Run $wim ($arguments + "--dest-dir=$SystemDir" + '--no-acls')
-    foreach ($name in $names) {
-        if ((Get-PEMachine "$SystemDir\$name") -ne $Arch) { throw "Wrong architecture for $name." }
+    Run $wim ($arguments + $paths + "--dest-dir=$Overlay" + '--preserve-dir-structure' + '--no-acls')
+    if ($Apps.FTK) {
+        foreach ($name in 'avifil32.dll','msvfw32.dll') {
+            if ((Get-PEMachine "$Overlay\Windows\System32\$name") -ne $Arch) { throw "Wrong architecture for $name." }
+        }
+    }
+    if ($Apps.WinHexUsesWow64) {
+        $desktopHive = Make-Directory "$stage\desktop-registry"
+        Run $wim ($arguments + '/Windows/System32/config/SOFTWARE' + "--dest-dir=$desktopHive" + '--no-acls')
+        $native = Make-Directory "$stage\kernel-version"
+        Run $wim @('extract',$Source.Path,$Source.Index,'/Windows/System32/ntdll.dll',"--dest-dir=$native",'--no-acls')
+        $x86 = Get-Item -LiteralPath "$Overlay\Windows\SysWOW64\ntdll.dll"
+        if ((Get-PEMachine $x86.FullName) -ne 'x86' -or (Get-PEMachine "$Overlay\Windows\System32\wow64.dll") -ne 'x64' -or
+            $x86.VersionInfo.FileVersion -ne (Get-Item -LiteralPath "$native\ntdll.dll").VersionInfo.FileVersion) {
+            throw 'The WinHex WOW64 runtime does not match the PE kernel libraries.'
+        }
     }
 }
 
@@ -142,7 +160,6 @@ function Build-Image([string]$Arch) {
     Run $wim @('export',$src.Path,$src.Index,$wimFile,'WinFE','--boot','--compress=LZX','--threads=4')
     Run $wim @('extract',$wimFile,'1','/Windows/System32/config/SYSTEM','/Windows/System32/config/SOFTWARE',"--dest-dir=$stage",'--no-acls')
     [WinFEHive]::Configure("$stage\SYSTEM","$sys\config\SYSTEM")
-    [WinFEHive]::BlockNetworkAdapters("$stage\SOFTWARE","$sys\config\SOFTWARE")
     $desk = Make-Directory "$overlay\WinFE"
     Copy-Contents "$root\runtime" $desk
     Copy-Item -LiteralPath "$root\bin\$Arch\WinFE.exe" -Destination $desk
@@ -153,11 +170,13 @@ function Build-Image([string]$Arch) {
     $drivers = @(Add-Drivers $Arch $overlay)
     Set-Brand $sys
     $apps = Install-Apps $Arch $overlay
-    if ($apps.FTK) { Add-VideoLibraries $src $Arch $version $sys }
+    Add-DesktopLibraries $src $Arch $version $overlay $apps
+    $desktopSoftware = if ($apps.WinHexUsesWow64) { "$stage\desktop-registry\SOFTWARE" } else { '' }
+    [WinFEHive]::ConfigureSoftware("$stage\SOFTWARE","$sys\config\SOFTWARE",$desktopSoftware)
     $tools = @('[apps]')
     $available = @('[available]')
     $hashes = [ordered]@{}
-    foreach ($key in 'XWays','FTK','Media','Chrome','Firefox') {
+    foreach ($key in 'XWays','FTK','Media','Chrome','Firefox','DiskBrowser') {
         $available += "$key=$([int][bool]$apps[$key])"
         if ($apps[$key]) {
             $tools += "$key=$($apps[$key])"
@@ -169,7 +188,7 @@ function Build-Image([string]$Arch) {
     ($tools + $available + '[labels]' + "Examiner=$examiner") | Set-Content -LiteralPath "$desk\tools.ini" -Encoding Ascii
     $report = [ordered]@{
         Architecture=$Arch; RecoveryBuild=$version; Source=$src.Kind; SourceId=$src.Id; OfferedFlight=$src.Flight; SourceSha256=$src.Sha256
-        Apps=$hashes; XWaysViewerDetected=[bool]$apps.Viewer; NativeMPlayerDetected=[bool]$apps.MPlayer
+        Apps=$hashes; WinHexUsesWow64=[bool]$apps.WinHexUsesWow64; XWaysViewerDetected=[bool]$apps.Viewer; NativeMPlayerDetected=[bool]$apps.MPlayer
         AdditionalDrivers=$drivers; CustomWallpaper=(Test-Path -LiteralPath "$sys\winpe.jpg"); SanPolicy=3; NoAutoMount=1; NetworkAtStartup=$false
     }
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$desk\build.json" -Encoding UTF8
@@ -216,7 +235,9 @@ try {
         if ($ownedIso) { Dismount-DiskImage -ImagePath $ownedIso | Out-Null }
         if ($job) { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null }
         if ($finished -and (Split-Path -LiteralPath $job) -eq $buildRoot -and (Split-Path $job -Leaf) -eq $tag) {
-            Remove-Item -LiteralPath $job -Recurse -Force
+            # WinSxS manifest names can take the staged path beyond MAX_PATH in Windows PowerShell 5.1.
+            $longPath = if ($job.StartsWith('\\')) { '\\?\UNC\' + $job.Substring(2) } else { '\\?\' + $job }
+            Remove-Item -LiteralPath $longPath -Recurse -Force
         }
     } finally { $lock.Dispose() }
 }

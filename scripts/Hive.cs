@@ -16,10 +16,16 @@ public static class WinFEHive {
     static void Check(int rc) { if (rc != 0) throw new Win32Exception(rc); }
 
     static void Set(IntPtr hive, string path, string name, uint type, byte[] value) {
-        IntPtr key; uint disposition;
-        Check(ORCreateKey(hive,path,null,0,IntPtr.Zero,out key,out disposition));
-        try { Check(ORSetValue(key,name,type,value,(uint)value.Length)); }
-        finally { ORCloseKey(key); }
+        IntPtr key = hive;
+        try {
+            foreach (string component in path.Split('\\')) {
+                IntPtr child; uint disposition;
+                Check(ORCreateKey(key,component,null,0,IntPtr.Zero,out child,out disposition));
+                if (key != hive) ORCloseKey(key);
+                key = child;
+            }
+            Check(ORSetValue(key,name,type,value,(uint)value.Length));
+        } finally { if (key != hive) ORCloseKey(key); }
     }
     public static void Configure(string source, string destination) {
         IntPtr hive;
@@ -40,6 +46,19 @@ public static class WinFEHive {
             }
             if (count == 0) throw new InvalidDataException("Missing PE control set.");
             Set(hive,"Setup","CmdLine",1,Encoding.Unicode.GetBytes("winpeshl.exe\0"));
+            Check(ORSaveHive(hive,destination,6,1));
+        } finally { ORCloseHive(hive); }
+    }
+
+    public static void BlockNetworkAdapters(string source, string destination) {
+        const string policy = @"Policies\Microsoft\Windows\DeviceInstall\Restrictions";
+        IntPtr hive;
+        Check(OROpenHive(source,out hive));
+        try {
+            Set(hive,policy,"DenyDeviceClasses",4,BitConverter.GetBytes(1));
+            Set(hive,policy,"DenyDeviceClassesRetroactive",4,BitConverter.GetBytes(1));
+            Set(hive,policy+@"\DenyDeviceClasses","1",1,
+                Encoding.Unicode.GetBytes("{4d36e972-e325-11ce-bfc1-08002be10318}\0"));
             Check(ORSaveHive(hive,destination,6,1));
         } finally { ORCloseHive(hive); }
     }

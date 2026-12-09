@@ -75,6 +75,10 @@ function Add-Drivers([string]$Arch,[string]$Overlay) {
     foreach ($kind in 'storage','network') {
         $infs = "$root\inputs\$Arch\drivers\$kind"
         $lines = @('@echo off','setlocal DisableDelayedExpansion')
+        if ($kind -eq 'network') {
+            $lines += 'call X:\WinFE\allow-adapters.cmd >>X:\WinFE\Session\drivers.log 2>&1'
+            $lines += 'if errorlevel 1 exit /b 1'
+        }
         if (Test-Path -LiteralPath $infs) {
             $to = "$Overlay\WinFE\Drivers\$kind"
             Copy-Contents $infs $to
@@ -136,8 +140,9 @@ function Build-Image([string]$Arch) {
     }
     Write-Host "Building $Arch from PE $version (source $($src.Flight))."
     Run $wim @('export',$src.Path,$src.Index,$wimFile,'WinFE','--boot','--compress=LZX','--threads=4')
-    Run $wim @('extract',$wimFile,'1','/Windows/System32/config/SYSTEM',"--dest-dir=$stage",'--no-acls')
+    Run $wim @('extract',$wimFile,'1','/Windows/System32/config/SYSTEM','/Windows/System32/config/SOFTWARE',"--dest-dir=$stage",'--no-acls')
     [WinFEHive]::Configure("$stage\SYSTEM","$sys\config\SYSTEM")
+    [WinFEHive]::BlockNetworkAdapters("$stage\SOFTWARE","$sys\config\SOFTWARE")
     $desk = Make-Directory "$overlay\WinFE"
     Copy-Contents "$root\runtime" $desk
     Copy-Item -LiteralPath "$root\bin\$Arch\WinFE.exe" -Destination $desk

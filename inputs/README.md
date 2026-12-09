@@ -1,0 +1,1 @@
+The default build fetches Windows recovery media, WinHex, FTK Imager, VLC, Firefox ESR and Chrome. Add optional private files here using the [build guide](../docs/build.md). This directory's contents are Git-ignored.

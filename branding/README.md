@@ -1,0 +1,1 @@
+Place a **1920 × 1080 PNG** named `logo.png` here. Use a full wallpaper canvas and position the artwork where you want it. The builder checks the dimensions, flattens transparency onto a dark background, and uses the image as the PE desktop wallpaper in both ISOs. Rebuild to apply changes. The logo file stays local.

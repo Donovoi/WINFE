@@ -1,0 +1,5 @@
+san
+automount
+list disk
+list volume
+exit

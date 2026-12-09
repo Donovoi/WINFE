@@ -1,0 +1,10 @@
+/.cache/
+/.build/
+/artifacts/
+inputs/**
+!inputs/README.md
+branding/**
+!branding/README.md
+*.iso
+*.wim
+*.esd

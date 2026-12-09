@@ -13,7 +13,7 @@ Each build records the exact source and application versions, verifies the custo
 | Legacy examiner | WinHex **21.9** opened in the x86 environment. |
 | Media and hash | In x86 PE, VLC displayed the known JPEG and played a synthetic H.264 MP4 from optical media. The file-hash tool returned the host's SHA-256 for the JPEG. |
 | Storage defaults | DiskPart reported **Offline All**, automount disabled, and the writable test disk offline. The disposable disk's SHA-256 matched its pre-boot hash after both x86 inspection and the x64 Ventoy/FTK inspection. |
-| Wired network | With an emulated Intel 82574L connected, packet captures on both images contained zero frames from power-on until operator opt-in. Traffic began after opt-in. Canary obtained a DHCP lease. The older QEMU e1000 adapter reported a driver load error on Canary. |
+| Wired network | With an emulated Intel 82574L connected, packet captures on both images contained zero frames from power-on until operator opt-in. Both received a DHCP address after opt-in. On x86 the first status screen showed the link still starting. Running `ipconfig` again showed the lease. The older QEMU e1000 adapter reported a driver load error on Canary. |
 | Browser | Firefox ESR opened on both x64 and x86 after network opt-in. Chrome for Testing 160's GPU process failed with the QEMU display. |
 
 These results cover the named virtual configurations. Licensed X-Ways rendering, OEM controllers, physical Ventoy USB drives, Secure Boot, and IA32 UEFI still require device-specific validation. The x86 recovery base is old. Keep its network isolated unless needed. Windows 11 Canary requires a sufficiently recent CPU, and flight builds can expire. Record the actual PE build used for each case.
